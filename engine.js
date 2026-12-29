@@ -42,7 +42,15 @@ const Engine = (() => {
       email_address_not_authorized: 'The confirmation email could not be sent to this address', signup_disabled: 'New accounts are closed at the moment'}[e.code];
     return fail(m || (e.status === 429 ? 'Too many tries. Please wait a few minutes and try again' : e.status ? `That did not work (${e.message})` : e.message));
   }
-  const allowed = async token => await call('POST', '/rest/v1/rpc/access_ok', {}, token) === true;
+  /* Asks whether the owner still lets this user in, and clears the practice on this phone if the owner reset it. */
+  async function letIn(u, access) {
+    const a = await call('POST', '/rest/v1/rpc/access_now', {}, access) || {}, key = 'pte-reset-' + u.s.id;
+    if (a.ok !== true) throw fail(STOPPED, {blocked: true});
+    if (!a.reset || localStorage.getItem(key) === a.reset) return;
+    queue = queue.filter(q => q.u.s.id !== u.s.id);
+    await new Promise((ok, no) => { const t = u.db.transaction(['attempts', 'kv', 'rec'], 'readwrite'); for (const s of ['attempts', 'kv', 'rec']) t.objectStore(s).clear(); t.oncomplete = ok; t.onerror = t.onabort = () => no(fail('The practice on this phone could not be reset')); });
+    u.att = []; u.kv = {}; localStorage.setItem(key, a.reset);
+  }
   async function token(u) {
     if (u.s.until - Date.now() / 1000 < 90) {
       let j;
@@ -59,8 +67,7 @@ const Engine = (() => {
   }
   async function open(j, name = '') {
     const x = j.user, s = {id: x.id, email: x.email || '', name: (x.user_metadata || {}).name || name, access: j.access_token, refresh: j.refresh_token, until: Date.now() / 1000 + (+j.expires_in || 3600)};
-    if (!await allowed(s.access)) throw fail(STOPPED, {blocked: true});
-    const u = await user(s);
+    const u = await user(s); await letIn(u, s.access);
     try { await pull(u); } catch (e) { u.needPull = true; }
     session.set(s); U = u; note = ''; requeue(); setTimeout(syncNow, 100);
   }
@@ -99,7 +106,7 @@ const Engine = (() => {
   /* Copies new answers online and checks that the owner still lets this user in. */
   const syncNow = () => locked(async () => {
     const u = U; if (!u) return;
-    try { if (!await allowed(await token(u))) throw fail(STOPPED, {blocked: true}); if (u.needPull) await pull(u); await push(u); sync = ''; }
+    try { await letIn(u, await token(u)); if (u.needPull) await pull(u); await push(u); sync = ''; }
     catch (e) {
       if (U !== u) return;
       if (e.blocked) stop(STOPPED);
@@ -174,7 +181,7 @@ const Engine = (() => {
         catch (e) { if (e.notReady) { problem = e.message; setTimeout(markQueue, 20000); return; } unread = true; }
         const res = Score.score(BANK.items[q.item].it, {speech: sp});
         if (unread) res.tips = ['This recording could not be read, so it was marked as empty.'];
-        await save(q.u, q.item, q.ctx, res, q.id); queue.shift();
+        if (queue[0] === q) { await save(q.u, q.item, q.ctx, res, q.id); queue.shift(); }  // gone when the owner reset the practice
       }
     } finally { marking = false; }
   }

@@ -1,5 +1,5 @@
 /* Keeps the app, played audio and the speech files on the phone, so practice also works without internet. */
-const SHELL = 'shell-538d20b8f2', AUDIO = 'audio-1', SPEECH = 'speech-1', FILES = ["./", "style.css", "config.js", "score.js", "engine.js", "speech.js", "speech-worker.js", "app.js", "phone.js", "bank.json", "words.txt", "icon.png", "background.svg", "icon-192.png", "manifest.webmanifest"];
+const SHELL = 'shell-159bd25d12', AUDIO = 'audio-1', SPEECH = 'speech-1', FILES = ["./", "style.css", "config.js", "score.js", "engine.js", "speech.js", "speech-worker.js", "app.js", "phone.js", "bank.json", "words.txt", "icon.png", "background.svg", "icon-192.png", "manifest.webmanifest"];
 self.addEventListener('install', e => e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES.map(f => new Request(f, {cache: 'reload'})))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x.startsWith('shell-') && x !== SHELL).map(x => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#232648">
+<title>Admin, PTE Coach by Rehan</title>
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+<style>
+#bar img{height:40px}#bar b{margin:0}
+main{max-width:900px}
+#q{width:100%;font:inherit;padding:11px 14px;border:1px solid #b0b3cc;border-radius:10px;background:#fff;color:inherit;margin:0 0 12px}
+#only{margin:0 0 16px}#only button{padding:6px 14px}#only .on{background:var(--main);border-color:var(--main);color:#fff}
+.user{margin:0 0 12px}.user h2{margin:0;font-size:19px;overflow-wrap:anywhere}.user .mail{overflow-wrap:anywhere;margin:2px 0 8px}
+.user .row{gap:8px}.user .do{margin-top:12px}
+.danger{color:var(--bad);border-color:#efb5b1}button.p.danger{background:var(--bad);border-color:var(--bad);color:#fff}
+dialog{border:0;border-radius:14px;padding:22px;max-width:440px;width:calc(100% - 32px);color:var(--ink);font:inherit;box-shadow:0 20px 60px rgba(0,0,0,.45)}
+dialog::backdrop{background:rgba(20,22,45,.6)}dialog h2{margin:0 0 8px}dialog .row{justify-content:flex-end;margin-top:18px}
+.pw{font:700 24px/1.4 Consolas,monospace;background:var(--main2);border-radius:10px;padding:12px;text-align:center;overflow-wrap:anywhere;user-select:all}
+@media(max-width:760px){.user .do button{flex:1 1 40%}body:not(.signin) main{margin-bottom:16px}}
+</style>
+</head>
+<body class="signin">
+<header id="bar"></header>
+<main id="main"></main>
+<dialog id="ask"></dialog>
+<script src="config.js"></script>
+<script>
+'use strict';
+/* The database checks on every call that the signed-in account is the owner. This page holds no secret. */
+const C = window.PTE_CONFIG, $ = s => document.querySelector(s), main = $('#main');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+let S = JSON.parse(sessionStorage.getItem('pte-admin') || 'null'), USERS = [], find = '', only = 'all', renewing = null;
+
+async function call(path, body, token) {
+  let r;
+  try { r = await fetch(C.url + path, {method: 'POST', headers: {apikey: C.key, 'Content-Type': 'application/json', ...(token ? {Authorization: 'Bearer ' + token} : {})}, body: JSON.stringify(body), signal: AbortSignal.timeout(25000)}); }
+  catch (e) { throw new Error('There is no connection. Check your internet and try again'); }
+  const t = await r.text(); let j = null; try { j = t ? JSON.parse(t) : null; } catch (e) { /* not JSON */ }
+  if (r.ok) return j;
+  j = j || {}; throw Object.assign(new Error(j.msg || j.message || j.error_description || 'Error ' + r.status), {code: String(j.error_code || j.code || ''), status: r.status});
+}
+function keep(j) { S = {access: j.access_token, refresh: j.refresh_token, until: Date.now() / 1000 + (+j.expires_in || 3600), email: j.user.email}; sessionStorage.setItem('pte-admin', JSON.stringify(S)); }
+function forget() { S = null; USERS = []; sessionStorage.removeItem('pte-admin'); }
+async function admin(act, body = {}) {
+  if (S.until - Date.now() / 1000 < 90) {
+    try { await (renewing = renewing || call('/auth/v1/token?grant_type=refresh_token', {refresh_token: S.refresh}).then(keep).finally(() => renewing = null)); }
+    catch (e) { if (e.status) { forget(); signIn('Please sign in again'); throw 'left'; } throw e; }
+  }
+  try { return await call('/rest/v1/rpc/admin_' + act, body, S.access); }
+  catch (e) {
+    if (e.status === 401) { forget(); signIn('Please sign in again'); throw 'left'; }
+    if (e.code === '42501') { forget(); signIn('This account is not the owner. Sign in with the owner account'); throw 'left'; }
+    throw e;
+  }
+}
+
+function signIn(bad = '') {
+  document.body.className = 'signin'; $('#bar').innerHTML = '';
+  main.innerHTML = `<div class="hero"><div class="brand"><b>PTE Coach</b><span>Admin</span></div><form class="card auth"><h1>Owner sign-in</h1><p class="mute">Use the owner's PTE Coach account.</p>
+  <div id="er" role="alert">${bad ? `<div class="err">${esc(bad)}.</div>` : ''}</div>
+  <label>Email<input name="email" type="email" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+  <button class="p" id="ok">Sign in</button></form></div>`;
+  const f = $('form');
+  f.onsubmit = async e => {
+    e.preventDefault(); $('#ok').disabled = true; $('#ok').textContent = 'Please wait…'; $('#er').innerHTML = '';
+    try { keep(await call('/auth/v1/token?grant_type=password', {email: f.email.value.trim().toLowerCase(), password: f.password.value})); await load(); }
+    catch (x) { if (x === 'left') return; forget(); $('#er').innerHTML = `<div class="err">${esc(x.code === 'invalid_credentials' ? 'The email or password is not correct' : x.message)}.</div>`; $('#ok').disabled = false; $('#ok').textContent = 'Sign in'; }
+  };
+}
+
+async function load(note = '') {
+  USERS = await admin('users') || []; document.body.className = '';
+  $('#bar').innerHTML = '<img src="icon.png" alt=""><b>Admin</b><span class="sp"></span><button id="re">Refresh</button><button id="out">Sign out</button>';
+  $('#re').onclick = async () => { $('#re').disabled = true; try { await load(); } catch (e) { say(e); } if ($('#re')) $('#re').disabled = false; };
+  $('#out').onclick = () => { const a = S && S.access; forget(); signIn(); if (a) call('/auth/v1/logout?scope=local', {}, a).catch(() => {}); };
+  const n = USERS.length, p = USERS.filter(u => u.blocked).length;
+  main.innerHTML = `<h1>Users</h1><p class="mute">${n} account${n === 1 ? '' : 's'}, ${p} paused</p><div id="note" role="status"></div><input id="q" type="search" placeholder="Search by name or email" aria-label="Search by name or email">
+  <div class="row" id="only">${[['all', 'All'], ['active', 'Active'], ['paused', 'Paused']].map(([k, t]) => `<button data-k="${k}">${t}</button>`).join('')}</div><div id="list"></div>`;
+  if (note) $('#note').innerHTML = `<div class="okbox">${esc(note)}.</div>`;
+  $('#q').value = find; $('#q').oninput = () => { find = $('#q').value; list(); };
+  document.querySelectorAll('#only button').forEach(b => b.onclick = () => { only = b.dataset.k; list(); });
+  list();
+}
+function say(e) { if (e !== 'left' && $('#note')) { $('#note').innerHTML = `<div class="err">${esc(e.message)}.</div>`; scrollTo(0, 0); } }
+const day = s => s ? new Date(s).toLocaleDateString('en-GB', {day: 'numeric', month: 'short', year: 'numeric'}) : '';
+
+function list() {
+  const k = find.trim().toLowerCase(), l = USERS.filter(u => (only === 'all' || (only === 'paused') === u.blocked) && (!k || (u.name + ' ' + u.email).toLowerCase().includes(k)));
+  document.querySelectorAll('#only button').forEach(b => b.className = b.dataset.k === only ? 'on' : '');
+  $('#list').innerHTML = l.map(u => `<div class="card user" data-u="${esc(u.id)}"><div class="row"><h2>${esc(u.name || 'No name')}</h2><span class="sp"></span>${u.owner ? '<span class="tag">Owner</span>' : u.blocked ? '<span class="tag b">Paused</span>' : u.confirmed ? '<span class="tag g">Active</span>' : '<span class="tag w">Email not confirmed</span>'}</div>
+  <p class="mail">${esc(u.email)}</p><p class="mute small">Joined ${day(u.joined)}. ${u.answers ? `${u.answers} answer${u.answers === 1 ? '' : 's'}, average score ${esc(u.score)}, last practice ${day(u.last)}` : 'No practice yet'}.</p>
+  ${u.owner ? '' : `<div class="row do"><button data-a="pause">${u.blocked ? 'Unpause' : 'Pause'}</button><button data-a="reset">Reset practice</button><button data-a="password">New password</button><button data-a="delete" class="danger">Delete</button></div>`}</div>`).join('') || '<p>No users found.</p>';
+  document.querySelectorAll('[data-a]').forEach(b => b.onclick = () => act(b.dataset.a, USERS.find(u => u.id === b.closest('[data-u]').dataset.u)));
+}
+
+/* Shows a question; the answer button runs the job and the box stays open if it fails. */
+function ask(title, html, button, danger, job) {
+  const d = $('#ask'); d.innerHTML = `<h2>${esc(title)}</h2>${html}<div id="de" role="alert"></div><div class="row"><button id="no">Cancel</button><button id="yes" class="p ${danger ? 'danger' : ''}">${esc(button)}</button></div>`;
+  $('#no').onclick = () => d.close();
+  $('#yes').onclick = async () => {
+    $('#yes').disabled = $('#no').disabled = true; $('#de').innerHTML = '';
+    try { await job(); } catch (e) { if (e === 'left') return d.close(); $('#de').innerHTML = `<div class="err">${esc(e.message)}.</div>`; $('#yes').disabled = $('#no').disabled = false; }
+  };
+  d.oncancel = e => { if ($('#no') && $('#no').disabled) e.preventDefault(); };
+  d.showModal(); $('#no').focus();
+}
+const refresh = note => load(note).catch(say);
+function act(a, u) {
+  const who = `<p><b>${esc(u.name || 'No name')}</b><br>${esc(u.email)}</p>`, d = $('#ask'), done = note => { d.close(); return refresh(note); };
+  if (a === 'pause' && u.blocked) ask('Unpause this user?', who + '<p>They can sign in and practise again. Their old practice is still there.</p>', 'Unpause', false, async () => { await admin('pause', {who: u.id, stop: false}); await done(`${u.email} can use the app again`); });
+  else if (a === 'pause') ask('Pause this user?', who + '<p>The app closes for them as soon as they are online. Their practice is kept.</p>', 'Pause', false, async () => { await admin('pause', {who: u.id, stop: true}); await done(`${u.email} is paused`); });
+  else if (a === 'reset') ask('Reset all practice?', who + '<p>All their answers, scores, mock tests and plan progress are deleted. They keep their account and start again from day 1. <b>This cannot be undone.</b></p>', 'Reset practice', true, async () => { await admin('reset', {who: u.id}); await done(`The practice of ${u.email} is reset`); });
+  else if (a === 'delete') ask('Delete this user?', who + '<p>Their account and all their practice are deleted. <b>This cannot be undone.</b> They could sign up again with the same email. To keep someone out, use Pause.</p>', 'Delete user', true, async () => { await admin('delete', {who: u.id}); await done(`${u.email} is deleted`); });
+  else ask('Make a new password?', who + '<p>Their old password stops working, and they must sign in again on their devices. You will see the new password once, so you can send it to them.</p>', 'Make new password', false, async () => {
+    const set = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789', max = 256 - 256 % set.length; let pw = '';
+    while (pw.length < 12) { const [x] = crypto.getRandomValues(new Uint8Array(1)); if (x < max) pw += set[x % set.length]; }
+    await admin('password', {who: u.id, new_password: pw});
+    d.innerHTML = `<h2>New password</h2>${who}<div class="pw">${pw}</div><p class="small mute">Send it only to this person. It is not shown again.</p><div class="row"><button id="cp">Copy</button><button id="fin" class="p">Done</button></div>`;
+    $('#cp').onclick = () => navigator.clipboard.writeText(pw).then(() => $('#cp').textContent = 'Copied', () => $('#cp').textContent = 'Select it and copy');
+    $('#fin').onclick = () => { d.innerHTML = ''; d.close(); };
+  });
+}
+if (S) load().catch(e => { if (e !== 'left') { forget(); signIn(e.message); } }); else signIn();
+</script>
+</body>
+</html>
