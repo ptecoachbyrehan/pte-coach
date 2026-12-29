@@ -8,6 +8,23 @@ const THREADS = +new URL(self.location.href).searchParams.get('threads') || 1;
 env.allowRemoteModels = false; env.allowLocalModels = true; env.localModelPath = new URL(HERE).pathname;  // it refuses full addresses here
 env.useBrowserCache = false; env.useWasmCache = false;  // sw.js keeps the files
 Object.assign(env.backends.onnx.wasm, {numThreads: THREADS, wasmPaths: {mjs: HERE + 'ort.mjs', wasm: HERE + 'ort.wasm'}});
+/* Saves every speech file here, after it has arrived in full: Edge refuses to keep files over about 10 MB while they are still arriving, so sw.js cannot do it. */
+const SIZES = {"model/onnx/decoder_model_merged_quantized.onnx": 53712196, "model/onnx/encoder_model_quantized.onnx": 23113771, "model/tokenizer.json": 2405679, "ort.wasm": 14848852}, net = self.fetch.bind(self);
+self.fetch = env.fetch = async (q, o) => {
+  const url = new URL(q.url || q, self.location.href).href;
+  if (!url.startsWith(HERE) || !self.caches || (o && o.method && o.method !== 'GET')) return net(q, o);
+  const c = await caches.open('speech-1').catch(() => null), hit = c && await c.match(url); if (hit) return hit;
+  const r = await net(url, {headers: {'x-keep': '1'}}); if (!c || r.status !== 200) return r;
+  const file = url.slice(HERE.length), total = SIZES[file] || 0, parts = [], from = r.body.getReader(); let loaded = 0, told = 0;
+  for (let x; !(x = await from.read()).done;) {
+    parts.push(x.value); loaded += x.value.length;
+    if (total && (loaded - told > 5e5 || loaded === total)) { told = loaded; self.postMessage({progress: {file, loaded, total}}); }
+  }
+  const type = r.headers.get('content-type') || 'application/octet-stream', all = new Blob(parts, {type}), made = () => new Response(all, {headers: {'content-type': type, 'content-length': String(all.size)}});
+  if (total && all.size !== total) throw new Error(file + ' did not arrive in full');
+  await c.put(url, made()).catch(e => console.warn('not kept', file, e));  // no room on the phone: use it without keeping it
+  return made();
+};
 let ready = null;  // the opened model
 const spent = {encoder: 0, decoder: 0};  // milliseconds, for the speed test
 /* The library gives every word piece the time of the next one. Starting one row earlier gives the right time, as Whisper itself does. */
@@ -15,10 +32,9 @@ function onTime(model) { const f = model._extract_token_timestamps.bind(model); 
 function clock(model) { for (const [k, s] of Object.entries(model.sessions)) { const run = s.run.bind(s), n = /decoder/.test(k) ? 'decoder' : 'encoder'; s.run = async (...a) => { const t = performance.now(); try { return await run(...a); } finally { spent[n] += performance.now() - t; } }; } return model; }
 
 function load() {
-  const o = {progress_callback: p => { if (p.status === 'progress' && p.total) self.postMessage({progress: {file: p.file, loaded: p.loaded, total: p.total}}); }};
   return ready = ready || (async () => {
-    const [processor, tokenizer] = await Promise.all([AutoProcessor.from_pretrained(NAME, o), AutoTokenizer.from_pretrained(NAME, o)]);
-    return {processor, tokenizer, model: onTime(clock(await WhisperForConditionalGeneration.from_pretrained(NAME, {...o, dtype: 'q8', device: 'wasm'})))};
+    const [processor, tokenizer] = await Promise.all([AutoProcessor.from_pretrained(NAME), AutoTokenizer.from_pretrained(NAME)]);
+    return {processor, tokenizer, model: onTime(clock(await WhisperForConditionalGeneration.from_pretrained(NAME, {dtype: 'q8', device: 'wasm'})))};
   })().catch(e => { ready = null; throw e; });
 }
 
