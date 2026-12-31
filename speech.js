@@ -21,7 +21,7 @@ const Speech = (() => {
   function warm() { ready = ready || send('load').finally(() => toast('')); ready.catch(() => { ready = null; }); return ready; }
   /* any recording format -> one channel, 16,000 samples a second */
   async function samples(blob) {
-    const c = Sound.ctx || new (window.AudioContext || window.webkitAudioContext)(), a = await c.decodeAudioData(await blob.arrayBuffer());
+    const c = Sound.ctx || new (window.AudioContext || window.webkitAudioContext)(), data = await blob.arrayBuffer(), a = await c.decodeAudioData(data.slice(0)).catch(() => new OfflineAudioContext(1, 16000, 16000).decodeAudioData(data));
     const o = new OfflineAudioContext(1, Math.max(1, Math.ceil(a.duration * 16000)), 16000), s = o.createBufferSource(); s.buffer = a; s.connect(o.destination); s.start();
     return (await o.startRendering()).getChannelData(0);
   }
